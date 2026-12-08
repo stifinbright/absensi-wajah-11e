@@ -1,0 +1,2201 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Sistem Absensi Deteksi Wajah Kelas 11 E — SMA Labschool Cibubur</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <!-- SheetJS (XLSX) for Excel Export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- Face-API.js (@vladmandic/face-api stable CDN) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              800: '#1e40af',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Scanner Video & Overlay */
+    .camera-wrapper {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #0f172a;
+      border-radius: 1rem;
+      overflow: hidden;
+    }
+    @media (max-width: 640px) {
+      .camera-wrapper {
+        aspect-ratio: 3 / 4;
+      }
+    }
+    .camera-wrapper video,
+    .camera-wrapper canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .mirror-video {
+      transform: scaleX(-1);
+    }
+
+    /* Scanline Animation */
+    @keyframes scanline {
+      0% { top: 8%; opacity: 0.2; }
+      50% { top: 88%; opacity: 0.9; }
+      100% { top: 8%; opacity: 0.2; }
+    }
+    .scan-beam {
+      position: absolute;
+      left: 8%;
+      right: 8%;
+      height: 3px;
+      background: linear-gradient(90deg, transparent, #22c55e, #86efac, #22c55e, transparent);
+      box-shadow: 0 0 14px #22c55e;
+      border-radius: 9999px;
+      animation: scanline 2.6s ease-in-out infinite;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    /* Safe bottom padding on mobile for bottom nav */
+    .pb-safe-nav {
+      padding-bottom: 5.5rem;
+    }
+    @media (min-width: 1024px) {
+      .pb-safe-nav {
+        padding-bottom: 2rem;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row overflow-x-hidden">
+
+  <!-- =========================================================
+       DESKTOP SIDEBAR NAVIGATION (KHUSUS KELAS 11 E)
+  ========================================================= -->
+  <aside class="hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 bg-slate-900 text-white z-40 border-r border-slate-800">
+    <!-- Brand Header -->
+    <div class="p-6 border-b border-slate-800">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/30 shrink-0">
+          <i class="fa-solid fa-face-viewfinder text-xl text-white"></i>
+        </div>
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-400 block">SMA Labschool Cibubur</span>
+          <h1 class="text-base font-extrabold leading-tight text-white">FaceAttend • Kelas 11 E</h1>
+        </div>
+      </div>
+
+      <!-- Class Indicator Badge -->
+      <div class="mt-3 px-3 py-1.5 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-between text-xs">
+        <span class="text-blue-200 font-semibold"><i class="fa-solid fa-graduation-cap mr-1.5"></i>Target Kelas</span>
+        <span class="px-2 py-0.5 rounded-md bg-blue-600 text-white font-extrabold">KELAS 11 E (35 Siswa)</span>
+      </div>
+
+      <!-- AI Model Status Badge -->
+      <div id="desktopAiStatus" class="mt-2.5 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center gap-2.5 text-xs">
+        <span id="desktopAiDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+        <span id="desktopAiText" class="text-slate-300 font-medium truncate">Memuat Model AI Wajah...</span>
+      </div>
+    </div>
+
+    <!-- Navigation Menu -->
+    <nav class="flex-1 p-4 space-y-1.5 overflow-y-auto">
+      <p class="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Menu Utama Kelas 11 E</p>
+
+      <button onclick="switchTab('scanner')" data-nav="scanner" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all bg-blue-600 text-white shadow-md shadow-blue-600/20">
+        <i class="fa-solid fa-camera w-5 text-center"></i>
+        <span>Scanner Absensi Wajah</span>
+      </button>
+
+      <button onclick="switchTab('enroll')" data-nav="enroll" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all text-slate-300 hover:bg-slate-800 hover:text-white">
+        <i class="fa-solid fa-user-plus w-5 text-center"></i>
+        <span>Database Wajah 11 E</span>
+      </button>
+
+      <button onclick="switchTab('reports')" data-nav="reports" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all text-slate-300 hover:bg-slate-800 hover:text-white">
+        <i class="fa-solid fa-file-excel w-5 text-center"></i>
+        <span>Laporan Terpisah 11 E</span>
+      </button>
+
+      <div class="pt-4 mt-4 border-t border-slate-800">
+        <p class="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Pintasan Laporan 11 E</p>
+        <button onclick="openReportCategory('olahraga')" class="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition">
+          <span class="flex items-center gap-2.5"><i class="fa-solid fa-person-running text-emerald-400 w-4"></i> Olahraga Pagi</span>
+          <span id="sideBadgeOlahraga" class="px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 font-bold">0</span>
+        </button>
+        <button onclick="openReportCategory('ibadah')" class="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition">
+          <span class="flex items-center gap-2.5"><i class="fa-solid fa-hands-praying text-indigo-400 w-4"></i> Ibadah Pagi</span>
+          <span id="sideBadgeIbadah" class="px-2 py-0.5 rounded-full bg-slate-800 text-indigo-400 font-bold">0</span>
+        </button>
+        <button onclick="openReportCategory('lainnya')" class="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition">
+          <span class="flex items-center gap-2.5"><i class="fa-solid fa-calendar-check text-amber-400 w-4"></i> Kegiatan Lainnya</span>
+          <span id="sideBadgeLainnya" class="px-2 py-0.5 rounded-full bg-slate-800 text-amber-400 font-bold">0</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Footer Info -->
+    <div class="p-4 border-t border-slate-800 text-xs text-slate-400">
+      <div class="flex items-center justify-between">
+        <span>Penyimpanan Lokal 11 E</span>
+        <span class="text-emerald-400 font-semibold"><i class="fa-solid fa-shield-check mr-1"></i>Terpisah</span>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-1">Standalone Kelas 11 E • Tidak terhubung portal akademik.</p>
+    </div>
+  </aside>
+
+  <!-- =========================================================
+       MOBILE TOP HEADER
+  ========================================================= -->
+  <header class="lg:hidden sticky top-0 z-30 bg-slate-900 text-white px-4 py-3 shadow-md">
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shrink-0">
+          <i class="fa-solid fa-face-viewfinder text-base text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-blue-400 truncate">SMA Labschool Cibubur • Kelas 11 E</p>
+          <h1 class="text-sm font-bold text-white truncate">Absensi Wajah Kegiatan 11 E</h1>
+        </div>
+      </div>
+
+      <!-- Mobile AI Status Pill -->
+      <div id="mobileAiStatus" class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 flex items-center gap-1.5 text-[11px] shrink-0">
+        <span id="mobileAiDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="mobileAiText" class="text-slate-200 font-medium">Memuat AI...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       MAIN CONTENT AREA
+  ========================================================= -->
+  <main class="flex-1 lg:pl-72 pb-safe-nav">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7">
+
+      <!-- =====================================================
+           VIEW 1: SCANNER ABSENSI WAJAH REAL-TIME (KELAS 11 E)
+      ===================================================== -->
+      <section id="view-scanner" class="tab-view space-y-5">
+        <!-- Page Title & Quick Controls -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-extrabold mb-1">
+              <i class="fa-solid fa-users"></i> Khusus Kelas 11 E • SMA Labschool Cibubur
+            </div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Scanner Absensi Deteksi Wajah</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Arahkan kamera HP/laptop ke wajah siswa Kelas 11 E untuk mencatat kehadiran kegiatan secara otomatis.</p>
+          </div>
+          <div class="flex items-center gap-2 self-start sm:self-auto">
+            <button onclick="toggleSound()" id="btnSoundToggle" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5 shadow-sm">
+              <i id="soundIcon" class="fa-solid fa-volume-high text-blue-600"></i>
+              <span id="soundText">Suara Bip: Aktif</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Activity Configuration Card -->
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <!-- Tanggal Kegiatan -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">
+                <i class="fa-regular fa-calendar text-blue-600 mr-1"></i> Tanggal Kegiatan
+              </label>
+              <input type="date" id="scanDate" onchange="onScanConfigChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-slate-50/50" />
+            </div>
+
+            <!-- Jenis Kegiatan -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">
+                <i class="fa-solid fa-list-check text-blue-600 mr-1"></i> Kategori Kegiatan
+              </label>
+              <select id="scanCategory" onchange="onScanCategoryChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white">
+                <option value="olahraga">1. Kegiatan Olahraga Pagi</option>
+                <option value="ibadah">2. Kegiatan Ibadah Pagi</option>
+                <option value="lainnya">3. Kegiatan Lainnya</option>
+              </select>
+            </div>
+
+            <!-- Nama/Judul Kegiatan Spesifik -->
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">
+                <i class="fa-solid fa-tag text-blue-600 mr-1"></i> Judul / Keterangan Kegiatan
+              </label>
+              <input type="text" id="scanActivityTitle" list="activitySuggestions" placeholder="Contoh: Senam Pagi / Upacara" oninput="onScanConfigChange()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none" />
+              <datalist id="activitySuggestions">
+                <option value="Senam & Lari Pagi Bersama"></option>
+                <option value="Shalat Dhuha & Tadarus Pagi"></option>
+                <option value="Ibadah Pagi Kristiani / Rohani"></option>
+                <option value="Upacara Bendera Hari Senin"></option>
+                <option value="Apel Pagi & Pembinaan Karakter"></option>
+                <option value="Gerakan Literasi Pagi"></option>
+                <option value="Kegiatan Ekstrakurikuler"></option>
+              </datalist>
+            </div>
+          </div>
+
+          <!-- Active Banner -->
+          <div id="activeSessionBanner" class="mt-3.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 text-emerald-900 font-semibold">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+              <span id="bannerSessionText">Sesi Aktif Kelas 11 E: Kegiatan Olahraga Pagi</span>
+            </div>
+            <div class="text-emerald-700 font-medium">
+              Wajah Terdaftar 11 E: <strong id="enrolledCountText">0</strong>/<strong id="totalStudentCountText">35</strong> siswa • Hadir: <strong id="sessionPresentCountText">0</strong> • Terlambat: <strong id="sessionLateCountText">0</strong>
+            </div>
+          </div>
+
+          <!-- Aturan Waktu & Skor Kegiatan -->
+          <div class="mt-2.5 px-3.5 py-2 rounded-xl bg-blue-50/80 border border-blue-200/80 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-blue-900">
+            <span class="font-bold"><i class="fa-regular fa-clock text-blue-600 mr-1"></i>Ketentuan Waktu & Skor:</span>
+            <span><strong>Olahraga Pagi:</strong> ≤ 06.40 WIB = Hadir (Skor 100) | &gt; 06.40 WIB = Hadir Terlambat (Skor 75)</span>
+            <span><strong>Ibadah Pagi:</strong> ≤ 07.10 WIB = Hadir (Skor 100) | &gt; 07.10 WIB = Hadir Terlambat (Skor 90)</span>
+          </div>
+        </div>
+
+        <!-- Camera Scanner & Live Log Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <!-- Left: Camera Box -->
+          <div class="lg:col-span-7 space-y-3">
+            <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3 sm:p-4">
+              <!-- Camera Viewport -->
+              <div class="camera-wrapper shadow-inner" id="scannerContainer">
+                <video id="scannerVideo" autoplay playsinline muted class="mirror-video hidden"></video>
+                <canvas id="scannerCanvas" class="mirror-video"></canvas>
+
+                <!-- Animated Scan Beam when active -->
+                <div id="scanBeam" class="scan-beam hidden"></div>
+
+                <!-- Top Overlay HUD -->
+                <div class="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+                  <span id="camStatusBadge" class="px-3 py-1 rounded-full bg-slate-900/80 backdrop-blur-md text-white text-xs font-semibold border border-white/10 flex items-center gap-1.5">
+                    <i class="fa-solid fa-video-slash text-slate-400"></i> Kamera Nonaktif
+                  </span>
+                  <span id="enrolledReadyBadge" class="px-3 py-1 rounded-full bg-blue-600/90 backdrop-blur-md text-white text-xs font-semibold">
+                    0 Wajah 11 E Siap
+                  </span>
+                </div>
+
+                <!-- Center Placeholder when camera off -->
+                <div id="cameraPlaceholder" class="absolute inset-0 z-10 flex flex-col items-center justify-center text-center p-6 bg-slate-900/95 text-white">
+                  <div class="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center mb-3 text-blue-400">
+                    <i class="fa-solid fa-camera-retro text-2xl"></i>
+                  </div>
+                  <h3 class="text-base font-bold">Kamera Scanner Kelas 11 E Siap</h3>
+                  <p class="text-xs text-slate-400 max-w-xs mt-1">Tekan tombol <strong>"Mulai Scan Kamera"</strong> di bawah, atau gunakan <strong>"Mode Simulasi"</strong> jika akses kamera browser dibatasi.</p>
+                </div>
+
+                <!-- Last Detected Toast Overlay inside Camera -->
+                <div id="camSuccessOverlay" class="hidden absolute bottom-3 left-3 right-3 z-20 bg-emerald-600/95 backdrop-blur-md text-white p-3 rounded-xl shadow-lg border border-emerald-400/40 flex items-center justify-between gap-3 transition-all">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+                      <i class="fa-solid fa-check text-lg"></i>
+                    </div>
+                    <div class="min-w-0">
+                      <p class="text-[11px] uppercase tracking-wider font-bold text-emerald-100">Berhasil Tercatat Hadir</p>
+                      <p id="overlayStudentName" class="text-sm font-extrabold truncate">-</p>
+                      <p id="overlayStudentMeta" class="text-xs text-emerald-100 truncate">-</p>
+                    </div>
+                  </div>
+                  <span id="overlayConfidence" class="px-2.5 py-1 rounded-lg bg-black/25 text-xs font-bold shrink-0">98%</span>
+                </div>
+              </div>
+
+              <!-- Camera Controls (Mobile-Friendly Large Buttons) -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3.5">
+                <button id="btnStartScan" onclick="startScannerCamera()" class="col-span-2 sm:col-span-2 py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-play"></i>
+                  <span>Mulai Scan Kamera</span>
+                </button>
+
+                <button id="btnStopScan" onclick="stopScannerCamera()" class="hidden col-span-2 sm:col-span-2 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-rose-600/20 flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-stop"></i>
+                  <span>Hentikan Kamera</span>
+                </button>
+
+                <button onclick="flipScannerCamera()" class="py-3 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-camera-rotate text-blue-600"></i>
+                  <span>Balik Kamera</span>
+                </button>
+
+                <button onclick="openSimulationModal()" class="py-3 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition">
+                  <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
+                  <span>Mode Simulasi</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Live Attendance Feed & Manual Backup -->
+          <div class="lg:col-span-5 space-y-4">
+            <!-- Mini Summary Cards -->
+            <div class="grid grid-cols-5 gap-1.5 sm:gap-2">
+              <div class="bg-white p-2.5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <span class="text-[10px] font-semibold text-slate-500 block">Hadir</span>
+                <span id="statScanHadir" class="text-base sm:text-lg font-extrabold text-emerald-600">0</span>
+              </div>
+              <div class="bg-white p-2.5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <span class="text-[10px] font-semibold text-slate-500 block">Terlambat</span>
+                <span id="statScanTerlambat" class="text-base sm:text-lg font-extrabold text-orange-600">0</span>
+              </div>
+              <div class="bg-white p-2.5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <span class="text-[10px] font-semibold text-slate-500 block">Izin</span>
+                <span id="statScanIzin" class="text-base sm:text-lg font-extrabold text-blue-600">0</span>
+              </div>
+              <div class="bg-white p-2.5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <span class="text-[10px] font-semibold text-slate-500 block">Sakit</span>
+                <span id="statScanSakit" class="text-base sm:text-lg font-extrabold text-amber-600">0</span>
+              </div>
+              <div class="bg-white p-2.5 rounded-2xl border border-slate-200 text-center shadow-sm">
+                <span class="text-[10px] font-semibold text-slate-500 block">Alpha</span>
+                <span id="statScanAlpha" class="text-base sm:text-lg font-extrabold text-rose-600">0</span>
+              </div>
+            </div>
+
+            <!-- Live Feed Card -->
+            <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col">
+              <div class="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">Log Kehadiran Kelas 11 E</h3>
+                  <p class="text-[11px] text-slate-500">Otomatis tersimpan secara real-time</p>
+                </div>
+                <button onclick="openManualAttendanceModal()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+                  <i class="fa-solid fa-pen-to-square"></i> Absen Manual
+                </button>
+              </div>
+
+              <div id="liveAttendanceList" class="divide-y divide-slate-100 max-h-[380px] overflow-y-auto p-2">
+                <!-- Populated by JS -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================
+           VIEW 2: DATABASE & PENDAFTARAN WAJAH KELAS 11 E
+      ===================================================== -->
+      <section id="view-enroll" class="tab-view hidden space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-extrabold mb-1">
+              Kelas 11 E • Total <span id="headerTotalStudents11E">35</span> Siswa
+            </div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Database Siswa & Pendaftaran Wajah (11 E)</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Daftarkan data wajah masing-masing siswa Kelas 11 E lewat kamera HP/laptop atau unggah foto.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openAddStudentModal()" class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2 transition">
+              <i class="fa-solid fa-user-plus"></i> Tambah Siswa 11 E
+            </button>
+            <button onclick="openBulkImportModal()" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold flex items-center gap-2 transition">
+              <i class="fa-solid fa-file-import text-blue-600"></i> Impor Daftar Nama
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter & Search Bar -->
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-3">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+            <input type="text" id="enrollSearchInput" oninput="renderStudentsList()" placeholder="Cari nama siswa Kelas 11 E atau NIS..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+          </div>
+          <select id="enrollStatusFilter" onchange="renderStudentsList()" class="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Semua Status Wajah (11 E)</option>
+            <option value="ENROLLED">Sudah Daftar Wajah</option>
+            <option value="UNENROLLED">Belum Daftar Wajah</option>
+          </select>
+        </div>
+
+        <!-- Students Grid -->
+        <div id="studentsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <!-- Populated by JS -->
+        </div>
+      </section>
+
+      <!-- =====================================================
+           VIEW 3: LAPORAN TERPISAH KEGIATAN & EKSPOR EXCEL (11 E)
+      ===================================================== -->
+      <section id="view-reports" class="tab-view hidden space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-extrabold mb-1">
+              Laporan Khusus Kelas 11 E
+            </div>
+            <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Laporan Terpisah per Kegiatan (Kelas 11 E)</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">Laporan terpisah untuk Olahraga Pagi, Ibadah Pagi, dan Kegiatan Lainnya lengkap dengan ekspor Excel (.xlsx).</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="exportCurrentCategoryExcel()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2 transition">
+              <i class="fa-solid fa-file-excel"></i>
+              <span id="btnExportCategoryLabel">Unduh Excel Olahraga Pagi</span>
+            </button>
+            <button onclick="exportAllCategoriesMultiSheetExcel()" class="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 transition">
+              <i class="fa-solid fa-layer-group"></i>
+              <span>Unduh 3 Sheet Terpisah (.xlsx)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Sub-Tabs (Separated Reports) -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button onclick="setReportCategory('olahraga')" data-rep-cat="olahraga" class="rep-cat-btn p-3.5 rounded-2xl border-2 border-blue-600 bg-blue-50/70 text-left transition shadow-sm">
+            <div class="flex items-center justify-between mb-1">
+              <span class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-sm">
+                <i class="fa-solid fa-person-running"></i>
+              </span>
+              <span id="repCountOlahraga" class="text-lg font-extrabold text-emerald-700">0</span>
+            </div>
+            <p class="text-xs sm:text-sm font-bold text-slate-900">1. Olahraga Pagi</p>
+            <p class="text-[11px] text-slate-500">Laporan khusus olahraga 11 E</p>
+          </button>
+
+          <button onclick="setReportCategory('ibadah')" data-rep-cat="ibadah" class="rep-cat-btn p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition">
+            <div class="flex items-center justify-between mb-1">
+              <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-sm">
+                <i class="fa-solid fa-hands-praying"></i>
+              </span>
+              <span id="repCountIbadah" class="text-lg font-extrabold text-indigo-700">0</span>
+            </div>
+            <p class="text-xs sm:text-sm font-bold text-slate-900">2. Ibadah Pagi</p>
+            <p class="text-[11px] text-slate-500">Laporan khusus ibadah 11 E</p>
+          </button>
+
+          <button onclick="setReportCategory('lainnya')" data-rep-cat="lainnya" class="rep-cat-btn p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition">
+            <div class="flex items-center justify-between mb-1">
+              <span class="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center text-sm">
+                <i class="fa-solid fa-calendar-check"></i>
+              </span>
+              <span id="repCountLainnya" class="text-lg font-extrabold text-amber-700">0</span>
+            </div>
+            <p class="text-xs sm:text-sm font-bold text-slate-900">3. Kegiatan Lainnya</p>
+            <p class="text-[11px] text-slate-500">Upacara, Literasi, Apel, dll.</p>
+          </button>
+
+          <button onclick="setReportCategory('all')" data-rep-cat="all" class="rep-cat-btn p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition">
+            <div class="flex items-center justify-between mb-1">
+              <span class="w-8 h-8 rounded-xl bg-slate-800 text-white flex items-center justify-center text-sm">
+                <i class="fa-solid fa-chart-pie"></i>
+              </span>
+              <span id="repCountAll" class="text-lg font-extrabold text-slate-800">0</span>
+            </div>
+            <p class="text-xs sm:text-sm font-bold text-slate-900">Semua Kegiatan</p>
+            <p class="text-[11px] text-slate-500">Rekap lintas kegiatan 11 E</p>
+          </button>
+        </div>
+
+        <!-- Report Filters -->
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Dari Tanggal</label>
+            <input type="date" id="repDateFrom" onchange="renderReportsTable()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Sampai Tanggal</label>
+            <input type="date" id="repDateTo" onchange="renderReportsTable()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-bold text-slate-500 uppercase mb-1">Cari Siswa Kelas 11 E / Judul Kegiatan</label>
+            <div class="flex gap-2">
+              <input type="text" id="repSearchInput" oninput="renderReportsTable()" placeholder="Ketik nama siswa 11 E, NIS, atau judul kegiatan..." class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-blue-500" />
+              <button onclick="resetReportFilters()" title="Reset Filter" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0">
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Summary Metrics Banner -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500">Total Catatan</p>
+            <p id="repMetricTotal" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500">Hadir Tepat Waktu</p>
+            <p id="repMetricHadir" class="text-2xl font-extrabold text-emerald-600 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500">Hadir Terlambat</p>
+            <p id="repMetricTerlambat" class="text-2xl font-extrabold text-orange-600 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <p class="text-xs font-semibold text-slate-500">Rata-rata Skor</p>
+            <p id="repMetricAvgScore" class="text-2xl font-extrabold text-indigo-600 mt-1">0</p>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm col-span-2 sm:col-span-1">
+            <p class="text-xs font-semibold text-slate-500">Persentase Hadir</p>
+            <p id="repMetricPercent" class="text-2xl font-extrabold text-blue-600 mt-1">0%</p>
+          </div>
+        </div>
+
+        <!-- Reports Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 id="reportTableHeading" class="text-sm sm:text-base font-bold text-slate-900">Laporan Khusus Kelas 11 E: 1. Kegiatan Olahraga Pagi</h3>
+              <p class="text-xs text-slate-500">Data tercatat otomatis dari hasil deteksi kamera wajah maupun input manual.</p>
+            </div>
+            <button onclick="clearFilteredReports()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">
+              <i class="fa-solid fa-trash-can mr-1"></i> Hapus Data Tampil
+            </button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th class="py-3 px-4">No</th>
+                  <th class="py-3 px-4">Tanggal & Jam</th>
+                  <th class="py-3 px-4">Nama Siswa</th>
+                  <th class="py-3 px-4">Kelas</th>
+                  <th class="py-3 px-4">Kategori Kegiatan</th>
+                  <th class="py-3 px-4">Judul Kegiatan</th>
+                  <th class="py-3 px-4">Status</th>
+                  <th class="py-3 px-4">Skor</th>
+                  <th class="py-3 px-4">Metode / Akurasi</th>
+                  <th class="py-3 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="reportsTableBody" class="divide-y divide-slate-100 text-sm">
+                <!-- Populated by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- =========================================================
+       MOBILE BOTTOM NAVIGATION BAR
+  ========================================================= -->
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
+    <button onclick="switchTab('scanner')" data-nav="scanner" class="nav-btn-mobile flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-blue-600 font-bold">
+      <i class="fa-solid fa-camera text-lg mb-0.5"></i>
+      <span class="text-[11px]">Scanner</span>
+    </button>
+    <button onclick="switchTab('enroll')" data-nav="enroll" class="nav-btn-mobile flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 font-medium">
+      <i class="fa-solid fa-user-plus text-lg mb-0.5"></i>
+      <span class="text-[11px]">Wajah 11 E</span>
+    </button>
+    <button onclick="switchTab('reports')" data-nav="reports" class="nav-btn-mobile flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 font-medium">
+      <i class="fa-solid fa-file-excel text-lg mb-0.5"></i>
+      <span class="text-[11px]">Laporan</span>
+    </button>
+  </nav>
+
+  <!-- =========================================================
+       MODAL 1: FACE ENROLLMENT (CAMERA CAPTURE / PHOTO UPLOAD)
+  ========================================================= -->
+  <div id="enrollModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Pendaftaran Wajah • Kelas 11 E</span>
+          <h3 id="enrollModalStudentName" class="text-base sm:text-lg font-extrabold text-slate-900">Nama Siswa</h3>
+          <p id="enrollModalStudentMeta" class="text-xs text-slate-500">Kelas 11 E • NIS</p>
+        </div>
+        <button onclick="closeEnrollModal()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="p-4 sm:p-5 space-y-4">
+        <!-- Camera Preview for Enrollment -->
+        <div class="relative w-full aspect-[4/3] bg-slate-900 rounded-2xl overflow-hidden flex items-center justify-center">
+          <video id="enrollVideo" autoplay playsinline muted class="w-full h-full object-cover mirror-video"></video>
+          <canvas id="enrollOverlayCanvas" class="absolute inset-0 w-full h-full object-cover mirror-video pointer-events-none"></canvas>
+          <img id="enrollUploadedPreview" class="hidden absolute inset-0 w-full h-full object-cover" alt="Preview Foto" />
+
+          <!-- Face Guide Oval -->
+          <div class="absolute inset-0 pointer-events-none flex items-center justify-center">
+            <div class="w-44 h-56 sm:w-48 sm:h-60 rounded-full border-2 border-dashed border-blue-400/80 shadow-[0_0_0_9999px_rgba(15,23,42,0.35)]"></div>
+          </div>
+
+          <div id="enrollCamHint" class="absolute bottom-3 left-3 right-3 text-center">
+            <span class="inline-block px-3 py-1 rounded-full bg-slate-900/80 text-white text-xs font-medium">
+              Posisikan wajah di dalam bingkai oval
+            </span>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button id="btnCaptureEnroll" onclick="captureAndEnrollFace()" class="py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-camera"></i>
+            <span>Tangkap & Simpan Wajah</span>
+          </button>
+
+          <label class="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition">
+            <i class="fa-solid fa-upload text-blue-600"></i>
+            <span>Unggah Foto Wajah</span>
+            <input type="file" id="enrollFileInput" accept="image/*" onchange="handleEnrollFileUpload(event)" class="hidden" />
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between pt-1">
+          <button onclick="flipEnrollCamera()" class="text-xs font-semibold text-slate-600 hover:text-blue-600 flex items-center gap-1.5">
+            <i class="fa-solid fa-camera-rotate"></i> Ganti Kamera Depan/Belakang
+          </button>
+          <button onclick="enrollWithSimulatedDescriptor()" class="text-xs font-semibold text-amber-700 hover:text-amber-800 flex items-center gap-1">
+            <i class="fa-solid fa-bolt"></i> Daftar Cepat (Mode Demo/Simulasi)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 2: SIMULASI DETEKSI WAJAH (FALLBACK SANDBOX / DEMO)
+  ========================================================= -->
+  <div id="simulationModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Mode Simulasi Scanner • 11 E</span>
+          <h3 class="text-base font-extrabold text-slate-900">Uji Coba Deteksi Wajah</h3>
+        </div>
+        <button onclick="closeSimulationModal()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Gunakan fitur ini untuk menguji alur absensi wajah siswa Kelas 11 E apabila kamera HP/laptop diblokir oleh pengaturan izin browser.
+        </p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">Pilih Siswa Kelas 11 E yang Terdeteksi Kamera:</label>
+          <select id="simStudentSelect" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium bg-white outline-none focus:ring-2 focus:ring-blue-500">
+            <!-- Populated by JS -->
+          </select>
+        </div>
+        <button onclick="triggerSimulatedDetection()" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 transition">
+          <i class="fa-solid fa-face-smile-beam"></i>
+          <span>Simulasikan Wajah Terdeteksi Sekarang</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 3: ABSEN MANUAL CADANGAN (HADIR / IZIN / SAKIT / ALPHA)
+  ========================================================= -->
+  <div id="manualModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-600">Input Cadangan • Kelas 11 E</span>
+          <h3 class="text-base font-extrabold text-slate-900">Absensi Manual Kegiatan</h3>
+        </div>
+        <button onclick="closeManualModal()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Pilih Siswa Kelas 11 E</label>
+          <select id="manualStudentSelect" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Status Kehadiran</label>
+          <select id="manualStatusSelect" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold bg-white">
+            <option value="AUTO">Otomatis Sesuai Jam Scan WIB</option>
+            <option value="Hadir">Hadir (Skor 100)</option>
+            <option value="Hadir Terlambat">Hadir Terlambat (Olahraga 75 / Ibadah 90)</option>
+            <option value="Izin">Izin (Skor 0)</option>
+            <option value="Sakit">Sakit (Skor 0)</option>
+            <option value="Alpha">Alpha (Skor 0)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Catatan (Opsional)</label>
+          <input type="text" id="manualNoteInput" placeholder="Contoh: Surat izin orang tua / dispensasi lomba" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <button onclick="submitManualAttendance()" class="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md transition">
+          Simpan Absensi Manual
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 4: TAMBAH SISWA BARU KELAS 11 E
+  ========================================================= -->
+  <div id="addStudentModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-base font-extrabold text-slate-900">Tambah Siswa Baru (Kelas 11 E)</h3>
+        <button onclick="closeAddStudentModal()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3.5">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap Siswa</label>
+          <input type="text" id="newStudentName" placeholder="Contoh: AHMAD FAUZAN RAMADHAN" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">NIS</label>
+            <input type="text" id="newStudentNis" placeholder="242510..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Kelas</label>
+            <input type="text" value="11 E" disabled class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold text-sm" />
+          </div>
+        </div>
+        <button onclick="saveNewStudent()" class="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md transition">
+          Tambahkan ke Kelas 11 E
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 5: BULK IMPORT KELAS 11 E
+  ========================================================= -->
+  <div id="bulkImportModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <h3 class="text-base font-extrabold text-slate-900">Impor Daftar Nama Siswa Kelas 11 E</h3>
+        <button onclick="closeBulkImportModal()" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-3.5">
+        <div class="px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-800 font-semibold">
+          <i class="fa-solid fa-circle-info mr-1"></i> Seluruh nama yang diimpor akan otomatis dimasukkan ke <strong>Kelas 11 E</strong>.
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Tempel Daftar Nama (1 nama per baris)</label>
+          <textarea id="bulkImportTextarea" rows="6" placeholder="ALYSSA PUTRI MAHARANI&#10;BIMA SAKTI NUGRAHA&#10;CITRA KIRANA DEWI" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"></textarea>
+        </div>
+        <button onclick="processBulkImport()" class="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md transition">
+          Impor Semua Nama ke Kelas 11 E
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION CONTAINER -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- =========================================================
+       APPLICATION JAVASCRIPT LOGIC (KHUSUS KELAS 11 E)
+  ========================================================= -->
+  <script>
+    /**
+     * STANDALONE STORAGE KEY KHUSUS KELAS 11 E (VERSI 2 - DAFTAR NAMA RESMI)
+     */
+    const STORAGE_KEY = 'absensi_wajah_kegiatan_11e_v2';
+    const TARGET_CLASS = '11 E';
+
+    // Model CDN URL for @vladmandic/face-api
+    const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/';
+
+    /**
+     * Daftar 35 Siswa Resmi Kelas 11 E SMA Labschool Cibubur
+     * Beberapa siswa diberi descriptor simulasi awal agar aplikasi langsung siap diuji.
+     */
+    function getDefaultStudents11E() {
+      const students11ENames = [
+        'AFLAH ARDIAN WIRATAMA',
+        'AISHARA DAWHA HUMAIRA ARIEF',
+        'ALFATH DANISWARA KUSUMA',
+        'ALVARO LEON PANDORA',
+        'AMIRA NAJLA KARIMAH',
+        'AQLIFA TYAS KUSUMA WARDANI ANSYARI',
+        'AUDRIC ABETHONY OWEN MAIGODA',
+        'AVRILA STAZKA IMANUELLA MANGOSA PAONGANAN',
+        'BARUNA GHAISAN ABRAL',
+        'CHALISA PUTRI PRANAWENGRUM',
+        'COLIN ORVILLE SEDANA',
+        'DUSTIN ARISTIDES TOBING',
+        'FAARIZA SHABHAAN SYAAKILA',
+        'FARICA ZAHRANI PUTRI',
+        'FATHIR ALVARO BHAMAKERTI',
+        'FATIH NAWWAZ AL HANAN',
+        'GARIBALDY PUTRA PRATAMA',
+        'JASSON INDIKO PASSA',
+        'JAVA BAGASKARA ADISULISTIYONO',
+        'KENZI YURIZQI',
+        'LATISHA EMILIA DWI CAHYO',
+        'MARCO BETRAND NATHANAEL',
+        'MARGARETHA KAYLA RENATA UTOMO',
+        'MIKAILA KHANZA RACTNOPUTRI',
+        'NASYA ALMIRA',
+        'PUTU RHEVAN ARCHAMAS SAGUNA',
+        'RADITYA BIMA WICAKSONO',
+        'RADYAKSA WIRADHIANSYAH',
+        'RAFFASHA ALI WIRIAJAYA',
+        'RAFIF FAHLAVI IMANUDIN',
+        'RAINA MAHDIYA PRAWIRA',
+        'RIDANA CALLYSTA SYAFIRA',
+        'SHATILA NALA HIDAYAT',
+        'TIFANNY ARKAYLA KINANTHI',
+        'ZAHRA TALITA DZAKIRA'
+      ];
+
+      return students11ENames.map((name, idx) => {
+        const hasInitialDemo = idx < 5;
+        return {
+          id: `stu-11e-${String(idx + 1).padStart(2, '0')}`,
+          nis: String(242510101 + idx),
+          name,
+          className: TARGET_CLASS,
+          descriptor: hasInitialDemo ? generateMockDescriptor(idx + 1) : null,
+          enrolledAt: hasInitialDemo ? new Date().toISOString() : null,
+          enrollType: hasInitialDemo ? 'Simulasi Demo' : null,
+          avatarColor: getAvatarColor(idx)
+        };
+      });
+    }
+
+    function generateMockDescriptor(seed) {
+      const arr = [];
+      for (let i = 0; i < 128; i++) {
+        arr.push(Math.sin(seed * 13.7 + i * 0.43) * 0.25);
+      }
+      return arr;
+    }
+
+    function getAvatarColor(index) {
+      const palette = [
+        'from-blue-500 to-indigo-600',
+        'from-emerald-500 to-teal-600',
+        'from-violet-500 to-purple-600',
+        'from-amber-500 to-orange-600',
+        'from-rose-500 to-pink-600',
+        'from-cyan-500 to-sky-600'
+      ];
+      return palette[index % palette.length];
+    }
+
+    function getCategoryLabel(cat) {
+      if (cat === 'olahraga') return '1. Kegiatan Olahraga Pagi';
+      if (cat === 'ibadah') return '2. Kegiatan Ibadah Pagi';
+      if (cat === 'lainnya') return '3. Kegiatan Lainnya';
+      return 'Semua Kegiatan';
+    }
+
+    function getCategoryShortLabel(cat) {
+      if (cat === 'olahraga') return 'Olahraga Pagi';
+      if (cat === 'ibadah') return 'Ibadah Pagi';
+      if (cat === 'lainnya') return 'Kegiatan Lainnya';
+      return 'Semua';
+    }
+
+    function getDefaultActivityTitle(cat) {
+      if (cat === 'olahraga') return 'Senam & Lari Pagi Bersama';
+      if (cat === 'ibadah') return 'Ibadah & Doa Pagi Bersama';
+      return 'Apel Pagi & Pembinaan Karakter';
+    }
+
+    function getTodayDateString() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getCurrentTimeString() {
+      const now = new Date();
+      return now.toTimeString().slice(0, 8);
+    }
+
+    /**
+     * Evaluasi Status Kehadiran & Skor Berdasarkan Kategori Kegiatan dan Jam Scan (WIB)
+     * 1. Olahraga Pagi: <= 06:40:59 => Hadir (Skor 100), > 06:40:59 => Hadir Terlambat (Skor 75)
+     * 2. Ibadah Pagi  : <= 07:10:59 => Hadir (Skor 100), > 07:10:59 => Hadir Terlambat (Skor 90)
+     * 3. Lainnya      : Hadir (Skor 100)
+     */
+    function evaluateAttendanceStatusAndScore(category, timeStr, overrideStatus = null) {
+      if (overrideStatus && overrideStatus !== 'AUTO') {
+        if (overrideStatus === 'Hadir') {
+          return { status: 'Hadir', score: 100 };
+        }
+        if (overrideStatus === 'Hadir Terlambat') {
+          const lateScore = category === 'olahraga' ? 75 : (category === 'ibadah' ? 90 : 85);
+          return { status: 'Hadir Terlambat', score: lateScore };
+        }
+        return { status: overrideStatus, score: 0 };
+      }
+
+      const parts = (timeStr || getCurrentTimeString()).split(':').map(n => parseInt(n, 10) || 0);
+      const totalSeconds = (parts[0] * 3600) + (parts[1] * 60) + (parts[2] || 0);
+
+      if (category === 'olahraga') {
+        const limitOlahraga = (6 * 3600) + (40 * 60) + 59;
+        if (totalSeconds <= limitOlahraga) {
+          return { status: 'Hadir', score: 100 };
+        } else {
+          return { status: 'Hadir Terlambat', score: 75 };
+        }
+      }
+
+      if (category === 'ibadah') {
+        const limitIbadah = (7 * 3600) + (10 * 60) + 59;
+        if (totalSeconds <= limitIbadah) {
+          return { status: 'Hadir', score: 100 };
+        } else {
+          return { status: 'Hadir Terlambat', score: 90 };
+        }
+      }
+
+      return { status: 'Hadir', score: 100 };
+    }
+
+    function getStatusBadgeClass(status) {
+      if (status === 'Hadir') return 'bg-emerald-100 text-emerald-800';
+      if (status === 'Hadir Terlambat') return 'bg-orange-100 text-orange-800';
+      if (status === 'Izin') return 'bg-blue-100 text-blue-800';
+      if (status === 'Sakit') return 'bg-amber-100 text-amber-800';
+      return 'bg-rose-100 text-rose-800';
+    }
+
+    // =========================================================
+    // GLOBAL APPLICATION STATE
+    // =========================================================
+    let appState = {
+      students: [],
+      records: []
+    };
+
+    let modelsLoaded = false;
+    let faceMatcher = null;
+    let soundEnabled = true;
+
+    // Scanner Camera State
+    let scannerStream = null;
+    let scannerFacingMode = 'user';
+    let scanIntervalId = null;
+    let recentScanCooldown = {};
+
+    // Enrollment Camera State
+    let enrollStream = null;
+    let enrollFacingMode = 'user';
+    let currentEnrollStudentId = null;
+
+    // Report Tab State
+    let currentReportCategory = 'olahraga';
+
+    // =========================================================
+    // STORAGE & INITIALIZATION
+    // =========================================================
+    function loadAppState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          appState.students = Array.isArray(parsed.students) && parsed.students.length > 0
+            ? parsed.students
+            : getDefaultStudents11E();
+          appState.records = Array.isArray(parsed.records) ? parsed.records : [];
+        } else {
+          appState.students = getDefaultStudents11E();
+          appState.records = [];
+          saveAppState();
+        }
+      } catch (err) {
+        console.error('Gagal memuat data lokal:', err);
+        appState.students = getDefaultStudents11E();
+        appState.records = [];
+      }
+      rebuildFaceMatcher();
+    }
+
+    function saveAppState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        updateAllBadgesAndCounts();
+      } catch (err) {
+        console.error('Gagal menyimpan data lokal:', err);
+        showToast('Penyimpanan Penuh', 'Gagal menyimpan perubahan ke browser.', 'error');
+      }
+    }
+
+    function rebuildFaceMatcher() {
+      if (typeof faceapi === 'undefined' || !modelsLoaded) {
+        faceMatcher = null;
+        return;
+      }
+      const labeledDescriptors = [];
+      appState.students.forEach(stu => {
+        if (Array.isArray(stu.descriptor) && stu.descriptor.length === 128) {
+          const floatArr = new Float32Array(stu.descriptor);
+          labeledDescriptors.push(new faceapi.LabeledFaceDescriptors(stu.id, [floatArr]));
+        }
+      });
+
+      if (labeledDescriptors.length > 0) {
+        faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.54);
+      } else {
+        faceMatcher = null;
+      }
+    }
+
+    async function initFaceApiModels() {
+      updateAiStatusBadge('loading', 'Memuat Model AI Wajah...');
+      try {
+        let attempts = 0;
+        while (typeof faceapi === 'undefined' && attempts < 30) {
+          await new Promise(r => setTimeout(r, 250));
+          attempts++;
+        }
+        if (typeof faceapi === 'undefined') {
+          throw new Error('Library face-api tidak termuat');
+        }
+
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+
+        modelsLoaded = true;
+        rebuildFaceMatcher();
+        updateAiStatusBadge('ready', 'AI Wajah Siap • 11 E');
+      } catch (err) {
+        console.warn('Model AI offline/gagal dimuat:', err);
+        modelsLoaded = false;
+        updateAiStatusBadge('offline', 'Mode Offline / Simulasi');
+      }
+    }
+
+    function updateAiStatusBadge(state, text) {
+      const dDot = document.getElementById('desktopAiDot');
+      const dTxt = document.getElementById('desktopAiText');
+      const mDot = document.getElementById('mobileAiDot');
+      const mTxt = document.getElementById('mobileAiText');
+
+      const colorMap = {
+        loading: 'bg-amber-400 animate-pulse',
+        ready: 'bg-emerald-400',
+        offline: 'bg-rose-400'
+      };
+      const cls = `w-2.5 h-2.5 rounded-full shrink-0 ${colorMap[state] || colorMap.loading}`;
+      const mCls = `w-2 h-2 rounded-full shrink-0 ${colorMap[state] || colorMap.loading}`;
+
+      if (dDot) dDot.className = cls;
+      if (dTxt) dTxt.textContent = text;
+      if (mDot) mDot.className = mCls;
+      if (mTxt) mTxt.textContent = text;
+    }
+
+    // =========================================================
+    // NAVIGATION & UI TABS
+    // =========================================================
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
+      const activeView = document.getElementById(`view-${tabName}`);
+      if (activeView) activeView.classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const isTarget = btn.getAttribute('data-nav') === tabName;
+        btn.className = isTarget
+          ? 'nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all bg-blue-600 text-white shadow-md shadow-blue-600/20'
+          : 'nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all text-slate-300 hover:bg-slate-800 hover:text-white';
+      });
+
+      document.querySelectorAll('.nav-btn-mobile').forEach(btn => {
+        const isTarget = btn.getAttribute('data-nav') === tabName;
+        btn.className = isTarget
+          ? 'nav-btn-mobile flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-blue-600 font-bold'
+          : 'nav-btn-mobile flex-1 flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 font-medium';
+      });
+
+      if (tabName === 'enroll') {
+        renderStudentsList();
+      } else if (tabName === 'reports') {
+        renderReportsTable();
+      } else if (tabName === 'scanner') {
+        renderLiveSessionFeed();
+      }
+    }
+
+    function openReportCategory(cat) {
+      switchTab('reports');
+      setReportCategory(cat);
+    }
+
+    // =========================================================
+    // SCANNER CONFIGURATION & LIVE SESSION FEED
+    // =========================================================
+    function onScanCategoryChange() {
+      const cat = document.getElementById('scanCategory').value;
+      const titleInput = document.getElementById('scanActivityTitle');
+      if (titleInput) {
+        titleInput.value = getDefaultActivityTitle(cat);
+      }
+      onScanConfigChange();
+    }
+
+    function onScanConfigChange() {
+      const cat = document.getElementById('scanCategory').value;
+      const title = document.getElementById('scanActivityTitle').value.trim() || getDefaultActivityTitle(cat);
+      const dateVal = document.getElementById('scanDate').value || getTodayDateString();
+
+      document.getElementById('bannerSessionText').textContent =
+        `Sesi Aktif Kelas 11 E: ${getCategoryShortLabel(cat)} — "${title}" (${dateVal})`;
+
+      renderLiveSessionFeed();
+    }
+
+    function renderLiveSessionFeed() {
+      const dateVal = document.getElementById('scanDate').value || getTodayDateString();
+      const cat = document.getElementById('scanCategory').value;
+
+      const enrolledCount = appState.students.filter(s => Array.isArray(s.descriptor) && s.descriptor.length === 128).length;
+      const sessionRecords = appState.records.filter(r => r.date === dateVal && r.category === cat);
+
+      document.getElementById('enrolledCountText').textContent = enrolledCount;
+      document.getElementById('totalStudentCountText').textContent = appState.students.length;
+      document.getElementById('sessionPresentCountText').textContent = sessionRecords.filter(r => r.status === 'Hadir').length;
+      document.getElementById('sessionLateCountText').textContent = sessionRecords.filter(r => r.status === 'Hadir Terlambat').length;
+      document.getElementById('enrolledReadyBadge').textContent = `${enrolledCount} Wajah 11 E Siap`;
+
+      document.getElementById('statScanHadir').textContent = sessionRecords.filter(r => r.status === 'Hadir').length;
+      document.getElementById('statScanTerlambat').textContent = sessionRecords.filter(r => r.status === 'Hadir Terlambat').length;
+      document.getElementById('statScanIzin').textContent = sessionRecords.filter(r => r.status === 'Izin').length;
+      document.getElementById('statScanSakit').textContent = sessionRecords.filter(r => r.status === 'Sakit').length;
+      document.getElementById('statScanAlpha').textContent = sessionRecords.filter(r => r.status === 'Alpha').length;
+
+      const listEl = document.getElementById('liveAttendanceList');
+      if (!listEl) return;
+
+      if (sessionRecords.length === 0) {
+        listEl.innerHTML = `
+          <div class="py-10 px-4 text-center text-slate-400">
+            <i class="fa-solid fa-user-clock text-2xl mb-2 text-slate-300"></i>
+            <p class="text-xs font-semibold text-slate-600">Belum ada siswa Kelas 11 E yang tercatat pada sesi ini</p>
+            <p class="text-[11px] mt-0.5">Mulai scan wajah dengan kamera atau gunakan Mode Simulasi.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const sorted = [...sessionRecords].reverse();
+      listEl.innerHTML = sorted.map(rec => {
+        const badgeColor = getStatusBadgeClass(rec.status);
+        const recScore = typeof rec.score === 'number'
+          ? rec.score
+          : evaluateAttendanceStatusAndScore(rec.category, rec.time, rec.status).score;
+
+        return `
+          <div class="p-3 rounded-xl hover:bg-slate-50 flex items-center justify-between gap-2.5 transition">
+            <div class="min-w-0">
+              <p class="text-xs sm:text-sm font-bold text-slate-900 truncate">${rec.studentName}</p>
+              <p class="text-[11px] text-slate-500 truncate">
+                NIS ${rec.nis} • Pukul <strong class="text-slate-700">${rec.time} WIB</strong> • Skor: <strong class="text-indigo-700">${recScore}</strong>
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${badgeColor}">${rec.status}</span>
+              <button onclick="deleteAttendanceRecord('${rec.id}')" title="Hapus Catatan" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================
+    // RECORD ATTENDANCE CORE LOGIC
+    // =========================================================
+    function recordStudentAttendance(student, options = {}) {
+      const dateVal = document.getElementById('scanDate').value || getTodayDateString();
+      const cat = document.getElementById('scanCategory').value;
+      const activityTitle = document.getElementById('scanActivityTitle').value.trim() || getDefaultActivityTitle(cat);
+      const scanTime = getCurrentTimeString();
+      const evaluated = evaluateAttendanceStatusAndScore(cat, scanTime, options.status || 'AUTO');
+      const status = evaluated.status;
+      const score = evaluated.score;
+      const method = options.method || 'Deteksi Wajah AI';
+      const confidence = options.confidence || null;
+      const note = options.note || '';
+
+      const existingIdx = appState.records.findIndex(
+        r => r.studentId === student.id && r.date === dateVal && r.category === cat
+      );
+
+      if (existingIdx !== -1) {
+        if (options.overwrite) {
+          appState.records[existingIdx] = {
+            ...appState.records[existingIdx],
+            time: scanTime,
+            activityTitle,
+            status,
+            score,
+            method,
+            confidence,
+            note
+          };
+          saveAppState();
+          renderLiveSessionFeed();
+          showToast('Data Diperbarui', `${student.name} — ${status} (Skor ${score})`, 'info');
+        }
+        return { isDuplicate: true, record: appState.records[existingIdx] };
+      }
+
+      const newRecord = {
+        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        studentId: student.id,
+        nis: student.nis,
+        studentName: student.name,
+        className: TARGET_CLASS,
+        date: dateVal,
+        time: scanTime,
+        category: cat,
+        activityTitle,
+        status,
+        score,
+        method,
+        confidence,
+        note
+      };
+
+      appState.records.push(newRecord);
+      saveAppState();
+      renderLiveSessionFeed();
+      playSuccessBeep();
+
+      const overlay = document.getElementById('camSuccessOverlay');
+      if (overlay) {
+        overlay.className = status === 'Hadir Terlambat'
+          ? 'absolute bottom-3 left-3 right-3 z-20 bg-orange-600/95 backdrop-blur-md text-white p-3 rounded-xl shadow-lg border border-orange-300/40 flex items-center justify-between gap-3 transition-all'
+          : 'absolute bottom-3 left-3 right-3 z-20 bg-emerald-600/95 backdrop-blur-md text-white p-3 rounded-xl shadow-lg border border-emerald-400/40 flex items-center justify-between gap-3 transition-all';
+
+        document.getElementById('overlayStudentName').textContent = `${student.name} (${status})`;
+        document.getElementById('overlayStudentMeta').textContent = `Kelas 11 E • ${getCategoryShortLabel(cat)} • Pukul ${newRecord.time} WIB • Skor: ${score}`;
+        document.getElementById('overlayConfidence').textContent = `Skor ${score}`;
+        overlay.classList.remove('hidden');
+        clearTimeout(overlay._hideTimer);
+        overlay._hideTimer = setTimeout(() => {
+          overlay.classList.add('hidden');
+        }, 3400);
+      }
+
+      showToast(
+        status === 'Hadir Terlambat' ? 'Tercatat Hadir Terlambat' : 'Absensi Berhasil',
+        `${student.name} — ${status} (Pukul ${scanTime} WIB • Skor ${score})`,
+        status === 'Hadir Terlambat' ? 'warning' : 'success'
+      );
+      return { isDuplicate: false, record: newRecord };
+    }
+
+    function deleteAttendanceRecord(recordId) {
+      appState.records = appState.records.filter(r => r.id !== recordId);
+      saveAppState();
+      renderLiveSessionFeed();
+      renderReportsTable();
+      showToast('Catatan Dihapus', 'Data absensi berhasil dihapus.', 'info');
+    }
+
+    // =========================================================
+    // CAMERA SCANNER & REAL-TIME FACE RECOGNITION LOOP
+    // =========================================================
+    async function startScannerCamera() {
+      const video = document.getElementById('scannerVideo');
+      const canvas = document.getElementById('scannerCanvas');
+      const placeholder = document.getElementById('cameraPlaceholder');
+      const scanBeam = document.getElementById('scanBeam');
+      const badge = document.getElementById('camStatusBadge');
+
+      try {
+        stopScannerCamera(false);
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Browser tidak mendukung akses kamera.');
+        }
+
+        scannerStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: scannerFacingMode,
+            width: { ideal: 640 },
+            height: { ideal: 480 }
+          },
+          audio: false
+        });
+
+        video.srcObject = scannerStream;
+        await video.play();
+
+        const isUserFacing = scannerFacingMode === 'user';
+        video.classList.toggle('mirror-video', isUserFacing);
+        canvas.classList.toggle('mirror-video', isUserFacing);
+
+        video.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+        scanBeam.classList.remove('hidden');
+
+        document.getElementById('btnStartScan').classList.add('hidden');
+        document.getElementById('btnStopScan').classList.remove('hidden');
+
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> Kamera Aktif (${isUserFacing ? 'Depan' : 'Belakang'})`;
+
+        startFaceDetectionLoop();
+      } catch (err) {
+        console.warn('Akses kamera gagal:', err);
+        showToast(
+          'Kamera Tidak Dapat Diakses',
+          'Browser memblokir izin kamera atau perangkat tidak ditemukan. Gunakan tombol "Mode Simulasi".',
+          'warning'
+        );
+      }
+    }
+
+    function stopScannerCamera(resetUi = true) {
+      if (scanIntervalId) {
+        clearInterval(scanIntervalId);
+        scanIntervalId = null;
+      }
+      if (scannerStream) {
+        scannerStream.getTracks().forEach(t => t.stop());
+        scannerStream = null;
+      }
+
+      const video = document.getElementById('scannerVideo');
+      const canvas = document.getElementById('scannerCanvas');
+      if (video) {
+        video.srcObject = null;
+        video.classList.add('hidden');
+      }
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+
+      if (resetUi) {
+        document.getElementById('cameraPlaceholder').classList.remove('hidden');
+        document.getElementById('scanBeam').classList.add('hidden');
+        document.getElementById('btnStartScan').classList.remove('hidden');
+        document.getElementById('btnStopScan').classList.add('hidden');
+        document.getElementById('camStatusBadge').innerHTML = `<i class="fa-solid fa-video-slash text-slate-400"></i> Kamera Nonaktif`;
+      }
+    }
+
+    async function flipScannerCamera() {
+      scannerFacingMode = scannerFacingMode === 'user' ? 'environment' : 'user';
+      if (scannerStream) {
+        await startScannerCamera();
+      } else {
+        showToast('Arah Kamera Diubah', `Kamera diatur ke kamera ${scannerFacingMode === 'user' ? 'Depan' : 'Belakang'}.`, 'info');
+      }
+    }
+
+    function startFaceDetectionLoop() {
+      const video = document.getElementById('scannerVideo');
+      const canvas = document.getElementById('scannerCanvas');
+
+      scanIntervalId = setInterval(async () => {
+        if (!scannerStream || video.paused || video.ended || !modelsLoaded) return;
+
+        const displaySize = { width: video.videoWidth || 640, height: video.videoHeight || 480 };
+        if (canvas.width !== displaySize.width || canvas.height !== displaySize.height) {
+          canvas.width = displaySize.width;
+          canvas.height = displaySize.height;
+        }
+
+        try {
+          const detections = await faceapi
+            .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+            .withFaceLandmarks()
+            .withFaceDescriptors();
+
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          const resized = faceapi.resizeResults(detections, displaySize);
+
+          resized.forEach(det => {
+            const box = det.detection.box;
+            let label = 'Wajah Belum Terdaftar';
+            let boxColor = '#f59e0b';
+
+            if (faceMatcher && det.descriptor) {
+              const bestMatch = faceMatcher.findBestMatch(det.descriptor);
+              if (bestMatch.label !== 'unknown') {
+                const matchedStudent = appState.students.find(s => s.id === bestMatch.label);
+                if (matchedStudent) {
+                  const accuracy = Math.max(70, Math.min(99, Math.round((1 - bestMatch.distance) * 100)));
+                  label = `${matchedStudent.name} (${accuracy}%)`;
+                  boxColor = '#22c55e';
+
+                  const now = Date.now();
+                  if (!recentScanCooldown[matchedStudent.id] || now - recentScanCooldown[matchedStudent.id] > 6000) {
+                    recentScanCooldown[matchedStudent.id] = now;
+                    recordStudentAttendance(matchedStudent, {
+                      status: 'AUTO',
+                      method: 'Deteksi Wajah AI',
+                      confidence: accuracy
+                    });
+                  }
+                }
+              }
+            }
+
+            ctx.strokeStyle = boxColor;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+            ctx.fillStyle = boxColor;
+            const textWidth = ctx.measureText(label).width + 16;
+            ctx.fillRect(box.x, Math.max(0, box.y - 26), Math.max(150, textWidth), 24);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 12px Inter, sans-serif';
+            ctx.fillText(label, box.x + 8, Math.max(16, box.y - 10));
+          });
+        } catch (err) {
+          console.error('Error deteksi wajah:', err);
+        }
+      }, 450);
+    }
+
+    // =========================================================
+    // SIMULATION MODAL (FOR TESTING / SANDBOX CAMERA BLOCK)
+    // =========================================================
+    function openSimulationModal() {
+      const sel = document.getElementById('simStudentSelect');
+      sel.innerHTML = appState.students.map((s, idx) => {
+        const hasFace = Array.isArray(s.descriptor) && s.descriptor.length === 128;
+        return `<option value="${s.id}">${idx + 1}. ${s.name} (${s.nis}) ${hasFace ? '✓ Wajah Siap' : ''}</option>`;
+      }).join('');
+      document.getElementById('simulationModal').classList.remove('hidden');
+    }
+
+    function closeSimulationModal() {
+      document.getElementById('simulationModal').classList.add('hidden');
+    }
+
+    function triggerSimulatedDetection() {
+      const studentId = document.getElementById('simStudentSelect').value;
+      const student = appState.students.find(s => s.id === studentId);
+      if (!student) return;
+
+      const res = recordStudentAttendance(student, {
+        status: 'AUTO',
+        method: 'Simulasi Deteksi Wajah',
+        confidence: 97
+      });
+
+      if (res.isDuplicate) {
+        showToast('Sudah Tercatat', `${student.name} sudah melakukan absensi pada kegiatan ini (${res.record.status} • Skor ${res.record.score ?? '-'}).`, 'info');
+      }
+      closeSimulationModal();
+    }
+
+    // =========================================================
+    // MANUAL ATTENDANCE MODAL
+    // =========================================================
+    function openManualAttendanceModal() {
+      const sel = document.getElementById('manualStudentSelect');
+      sel.innerHTML = appState.students.map((s, idx) =>
+        `<option value="${s.id}">${idx + 1}. ${s.name} (NIS ${s.nis})</option>`
+      ).join('');
+      document.getElementById('manualNoteInput').value = '';
+      document.getElementById('manualModal').classList.remove('hidden');
+    }
+
+    function closeManualModal() {
+      document.getElementById('manualModal').classList.add('hidden');
+    }
+
+    function submitManualAttendance() {
+      const studentId = document.getElementById('manualStudentSelect').value;
+      const status = document.getElementById('manualStatusSelect').value;
+      const note = document.getElementById('manualNoteInput').value.trim();
+
+      const student = appState.students.find(s => s.id === studentId);
+      if (!student) return;
+
+      recordStudentAttendance(student, {
+        status,
+        method: 'Input Manual Guru',
+        note,
+        overwrite: true
+      });
+      closeManualModal();
+    }
+
+    // =========================================================
+    // DATABASE SISWA & FACE ENROLLMENT (VIEW 2)
+    // =========================================================
+    function renderStudentsList() {
+      const search = (document.getElementById('enrollSearchInput')?.value || '').toLowerCase().trim();
+      const statusFilter = document.getElementById('enrollStatusFilter')?.value || 'ALL';
+
+      const headerTotal = document.getElementById('headerTotalStudents11E');
+      if (headerTotal) headerTotal.textContent = appState.students.length;
+
+      const filtered = appState.students.filter(s => {
+        const matchText = s.name.toLowerCase().includes(search) || s.nis.toLowerCase().includes(search);
+        const isEnrolled = Array.isArray(s.descriptor) && s.descriptor.length === 128;
+        if (statusFilter === 'ENROLLED' && !isEnrolled) return false;
+        if (statusFilter === 'UNENROLLED' && isEnrolled) return false;
+        return matchText;
+      });
+
+      const grid = document.getElementById('studentsGrid');
+      if (!grid) return;
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400">
+            <i class="fa-solid fa-users-slash text-3xl mb-2 text-slate-300"></i>
+            <p class="text-sm font-bold text-slate-600">Tidak ada siswa Kelas 11 E yang cocok dengan pencarian</p>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(stu => {
+        const isEnrolled = Array.isArray(stu.descriptor) && stu.descriptor.length === 128;
+        const initials = stu.name.split(' ').slice(0, 2).map(w => w[0]).join('');
+
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <div class="w-11 h-11 rounded-2xl bg-gradient-to-br ${stu.avatarColor || 'from-blue-500 to-indigo-600'} text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-sm">
+                ${initials}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[11px] font-bold text-blue-600">Kelas 11 E • NIS ${stu.nis}</span>
+                  <button onclick="deleteStudent('${stu.id}')" title="Hapus Siswa" class="text-slate-300 hover:text-rose-600 transition">
+                    <i class="fa-solid fa-trash-can text-xs"></i>
+                  </button>
+                </div>
+                <h4 class="text-sm font-bold text-slate-900 leading-snug mt-0.5 line-clamp-2">${stu.name}</h4>
+                <div class="mt-2">
+                  ${isEnrolled
+                    ? `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                         <i class="fa-solid fa-circle-check"></i> Wajah Terdaftar (${stu.enrollType || 'Kamera'})
+                       </span>`
+                    : `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold">
+                         <i class="fa-regular fa-face-meh"></i> Belum Daftar Wajah
+                       </span>`
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button onclick="openEnrollModal('${stu.id}')" class="flex-1 py-2 px-3 rounded-xl ${isEnrolled ? 'bg-slate-900 hover:bg-slate-800 text-white' : 'bg-blue-600 hover:bg-blue-700 text-white'} text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                <i class="fa-solid fa-camera"></i>
+                <span>${isEnrolled ? 'Perbarui Wajah' : 'Daftarkan Wajah'}</span>
+              </button>
+              ${isEnrolled ? `
+                <button onclick="clearStudentFace('${stu.id}')" title="Reset Data Wajah" class="py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">
+                  <i class="fa-solid fa-eraser"></i>
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function openEnrollModal(studentId) {
+      const stu = appState.students.find(s => s.id === studentId);
+      if (!stu) return;
+
+      currentEnrollStudentId = studentId;
+      document.getElementById('enrollModalStudentName').textContent = stu.name;
+      document.getElementById('enrollModalStudentMeta').textContent = `Kelas 11 E • NIS ${stu.nis}`;
+      document.getElementById('enrollUploadedPreview').classList.add('hidden');
+      document.getElementById('enrollFileInput').value = '';
+      document.getElementById('enrollModal').classList.remove('hidden');
+
+      await startEnrollCamera();
+    }
+
+    async function startEnrollCamera() {
+      const video = document.getElementById('enrollVideo');
+      try {
+        stopEnrollCamera();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+
+        enrollStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: enrollFacingMode, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = enrollStream;
+        await video.play();
+        video.classList.toggle('mirror-video', enrollFacingMode === 'user');
+      } catch (err) {
+        console.warn('Kamera pendaftaran tidak tersedia:', err);
+        document.getElementById('enrollCamHint').innerHTML =
+          `<span class="inline-block px-3 py-1 rounded-full bg-amber-600 text-white text-xs font-semibold">Kamera tidak aktif — Silakan Unggah Foto atau Daftar Cepat</span>`;
+      }
+    }
+
+    function stopEnrollCamera() {
+      if (enrollStream) {
+        enrollStream.getTracks().forEach(t => t.stop());
+        enrollStream = null;
+      }
+    }
+
+    async function flipEnrollCamera() {
+      enrollFacingMode = enrollFacingMode === 'user' ? 'environment' : 'user';
+      await startEnrollCamera();
+    }
+
+    function closeEnrollModal() {
+      stopEnrollCamera();
+      currentEnrollStudentId = null;
+      document.getElementById('enrollModal').classList.add('hidden');
+    }
+
+    async function captureAndEnrollFace() {
+      if (!currentEnrollStudentId) return;
+      const stu = appState.students.find(s => s.id === currentEnrollStudentId);
+      if (!stu) return;
+
+      const video = document.getElementById('enrollVideo');
+      const uploadedImg = document.getElementById('enrollUploadedPreview');
+      const sourceEl = !uploadedImg.classList.contains('hidden') ? uploadedImg : video;
+
+      if (!modelsLoaded || typeof faceapi === 'undefined') {
+        showToast('AI Belum Siap', 'Model AI belum termuat. Gunakan "Daftar Cepat (Mode Demo/Simulasi)".', 'warning');
+        return;
+      }
+
+      try {
+        const detection = await faceapi
+          .detectSingleFace(sourceEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+
+        if (!detection) {
+          showToast('Wajah Tidak Terdeteksi', 'Pastikan pencahayaan terang dan wajah terlihat jelas di dalam bingkai.', 'warning');
+          return;
+        }
+
+        stu.descriptor = Array.from(detection.descriptor);
+        stu.enrolledAt = new Date().toISOString();
+        stu.enrollType = !uploadedImg.classList.contains('hidden') ? 'Foto Unggahan' : 'Kamera Langsung';
+
+        saveAppState();
+        rebuildFaceMatcher();
+        renderStudentsList();
+        renderLiveSessionFeed();
+        closeEnrollModal();
+        showToast('Wajah Tersimpan', `Data wajah ${stu.name} berhasil didaftarkan.`, 'success');
+      } catch (err) {
+        console.error('Gagal mengekstrak wajah:', err);
+        showToast('Gagal Memproses Wajah', 'Terjadi kesalahan saat membaca fitur wajah.', 'error');
+      }
+    }
+
+    function handleEnrollFileUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = document.getElementById('enrollUploadedPreview');
+        img.src = e.target.result;
+        img.classList.remove('hidden');
+        document.getElementById('enrollCamHint').innerHTML =
+          `<span class="inline-block px-3 py-1 rounded-full bg-blue-600 text-white text-xs font-semibold">Foto siap — Klik "Tangkap & Simpan Wajah"</span>`;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function enrollWithSimulatedDescriptor() {
+      if (!currentEnrollStudentId) return;
+      const idx = appState.students.findIndex(s => s.id === currentEnrollStudentId);
+      if (idx === -1) return;
+
+      appState.students[idx].descriptor = generateMockDescriptor(idx + 10);
+      appState.students[idx].enrolledAt = new Date().toISOString();
+      appState.students[idx].enrollType = 'Simulasi Demo';
+
+      saveAppState();
+      rebuildFaceMatcher();
+      renderStudentsList();
+      renderLiveSessionFeed();
+      closeEnrollModal();
+      showToast('Terdaftar (Simulasi)', `Profil demo wajah ${appState.students[idx].name} diaktifkan.`, 'success');
+    }
+
+    function clearStudentFace(studentId) {
+      const stu = appState.students.find(s => s.id === studentId);
+      if (!stu) return;
+      stu.descriptor = null;
+      stu.enrolledAt = null;
+      stu.enrollType = null;
+      saveAppState();
+      rebuildFaceMatcher();
+      renderStudentsList();
+      renderLiveSessionFeed();
+      showToast('Data Wajah Direset', `Data wajah ${stu.name} telah dihapus.`, 'info');
+    }
+
+    // Add & Bulk Import Students (Kelas 11 E)
+    function openAddStudentModal() {
+      document.getElementById('newStudentName').value = '';
+      document.getElementById('newStudentNis').value = String(242510101 + appState.students.length);
+      document.getElementById('addStudentModal').classList.remove('hidden');
+    }
+
+    function closeAddStudentModal() {
+      document.getElementById('addStudentModal').classList.add('hidden');
+    }
+
+    function saveNewStudent() {
+      const name = document.getElementById('newStudentName').value.trim().toUpperCase();
+      const nis = document.getElementById('newStudentNis').value.trim() || String(242510101 + appState.students.length);
+      if (!name) {
+        showToast('Nama Kosong', 'Masukkan nama lengkap siswa terlebih dahulu.', 'warning');
+        return;
+      }
+
+      appState.students.push({
+        id: `stu-11e-${Date.now()}`,
+        nis,
+        name,
+        className: TARGET_CLASS,
+        descriptor: null,
+        enrolledAt: null,
+        enrollType: null,
+        avatarColor: getAvatarColor(appState.students.length)
+      });
+
+      saveAppState();
+      renderStudentsList();
+      closeAddStudentModal();
+      showToast('Siswa Ditambahkan', `${name} berhasil ditambahkan ke Kelas 11 E.`, 'success');
+    }
+
+    function openBulkImportModal() {
+      document.getElementById('bulkImportTextarea').value = '';
+      document.getElementById('bulkImportModal').classList.remove('hidden');
+    }
+
+    function closeBulkImportModal() {
+      document.getElementById('bulkImportModal').classList.add('hidden');
+    }
+
+    function processBulkImport() {
+      const raw = document.getElementById('bulkImportTextarea').value;
+      const lines = raw.split('\n').map(l => l.trim().toUpperCase()).filter(Boolean);
+      if (lines.length === 0) {
+        showToast('Daftar Kosong', 'Tempel minimal 1 nama siswa.', 'warning');
+        return;
+      }
+
+      lines.forEach((name, i) => {
+        appState.students.push({
+          id: `stu-11e-${Date.now()}-${i}`,
+          nis: String(242510101 + appState.students.length),
+          name,
+          className: TARGET_CLASS,
+          descriptor: null,
+          enrolledAt: null,
+          enrollType: null,
+          avatarColor: getAvatarColor(appState.students.length)
+        });
+      });
+
+      saveAppState();
+      renderStudentsList();
+      closeBulkImportModal();
+      showToast('Impor Berhasil', `${lines.length} siswa ditambahkan ke Kelas 11 E.`, 'success');
+    }
+
+    function deleteStudent(studentId) {
+      const stu = appState.students.find(s => s.id === studentId);
+      if (!stu) return;
+      appState.students = appState.students.filter(s => s.id !== studentId);
+      saveAppState();
+      rebuildFaceMatcher();
+      renderStudentsList();
+      renderLiveSessionFeed();
+      showToast('Siswa Dihapus', `${stu.name} dihapus dari daftar Kelas 11 E.`, 'info');
+    }
+
+    // =========================================================
+    // SEPARATED REPORTS & EXCEL EXPORT (VIEW 3)
+    // =========================================================
+    function setReportCategory(cat) {
+      currentReportCategory = cat;
+
+      document.querySelectorAll('.rep-cat-btn').forEach(btn => {
+        const isActive = btn.getAttribute('data-rep-cat') === cat;
+        btn.className = isActive
+          ? 'rep-cat-btn p-3.5 rounded-2xl border-2 border-blue-600 bg-blue-50/70 text-left transition shadow-sm'
+          : 'rep-cat-btn p-3.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition';
+      });
+
+      document.getElementById('reportTableHeading').textContent =
+        `Laporan Khusus Kelas 11 E: ${getCategoryLabel(cat)}`;
+      document.getElementById('btnExportCategoryLabel').textContent =
+        `Unduh Excel ${getCategoryShortLabel(cat)}`;
+
+      renderReportsTable();
+    }
+
+    function getFilteredReportRecords() {
+      const dateFrom = document.getElementById('repDateFrom')?.value || '';
+      const dateTo = document.getElementById('repDateTo')?.value || '';
+      const query = (document.getElementById('repSearchInput')?.value || '').toLowerCase().trim();
+
+      return appState.records.filter(r => {
+        if (currentReportCategory !== 'all' && r.category !== currentReportCategory) return false;
+        if (dateFrom && r.date < dateFrom) return false;
+        if (dateTo && r.date > dateTo) return false;
+        if (query) {
+          const hay = `${r.studentName} ${r.nis} ${r.activityTitle} ${r.status}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+    }
+
+    function resetReportFilters() {
+      document.getElementById('repDateFrom').value = '';
+      document.getElementById('repDateTo').value = '';
+      document.getElementById('repSearchInput').value = '';
+      renderReportsTable();
+    }
+
+    function renderReportsTable() {
+      const filtered = getFilteredReportRecords();
+      const tbody = document.getElementById('reportsTableBody');
+      if (!tbody) return;
+
+      const total = filtered.length;
+      const hadirTepat = filtered.filter(r => r.status === 'Hadir').length;
+      const hadirTerlambat = filtered.filter(r => r.status === 'Hadir Terlambat').length;
+      const totalHadirSemua = hadirTepat + hadirTerlambat;
+      const pct = total > 0 ? Math.round((totalHadirSemua / total) * 100) : 0;
+
+      const sumScore = filtered.reduce((acc, r) => {
+        const sc = typeof r.score === 'number'
+          ? r.score
+          : evaluateAttendanceStatusAndScore(r.category, r.time, r.status).score;
+        return acc + sc;
+      }, 0);
+      const avgScore = total > 0 ? (sumScore / total).toFixed(1) : '0';
+
+      document.getElementById('repMetricTotal').textContent = total;
+      document.getElementById('repMetricHadir').textContent = hadirTepat;
+      document.getElementById('repMetricTerlambat').textContent = hadirTerlambat;
+      document.getElementById('repMetricAvgScore').textContent = avgScore;
+      document.getElementById('repMetricPercent').textContent = `${pct}%`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="10" class="py-10 px-4 text-center text-slate-400">
+              <i class="fa-solid fa-folder-open text-2xl mb-2 text-slate-300"></i>
+              <p class="text-xs font-semibold text-slate-600">Belum ada data laporan untuk filter kegiatan ini</p>
+              <p class="text-[11px] mt-0.5">Lakukan absensi pada menu Scanner terlebih dahulu.</p>
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((r, idx) => {
+        const statusBadge = getStatusBadgeClass(r.status);
+        const recScore = typeof r.score === 'number'
+          ? r.score
+          : evaluateAttendanceStatusAndScore(r.category, r.time, r.status).score;
+
+        return `
+          <tr class="hover:bg-slate-50/80 transition">
+            <td class="py-3 px-4 text-xs font-semibold text-slate-500">${idx + 1}</td>
+            <td class="py-3 px-4 text-xs font-medium text-slate-800 whitespace-nowrap">${r.date} • ${r.time} WIB</td>
+            <td class="py-3 px-4 text-xs font-bold text-slate-900">${r.studentName} <span class="text-[11px] font-normal text-slate-400 block">NIS ${r.nis}</span></td>
+            <td class="py-3 px-4 text-xs font-bold text-blue-700">11 E</td>
+            <td class="py-3 px-4 text-xs font-semibold text-slate-700">${getCategoryShortLabel(r.category)}</td>
+            <td class="py-3 px-4 text-xs text-slate-600">${r.activityTitle}</td>
+            <td class="py-3 px-4 whitespace-nowrap"><span class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${statusBadge}">${r.status}</span></td>
+            <td class="py-3 px-4 text-xs font-extrabold text-indigo-700">${recScore}</td>
+            <td class="py-3 px-4 text-xs text-slate-500">${r.method}${r.confidence ? ` (${r.confidence}%)` : ''}</td>
+            <td class="py-3 px-4 text-right">
+              <button onclick="deleteAttendanceRecord('${r.id}')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition" title="Hapus">
+                <i class="fa-solid fa-trash-can text-xs"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function clearFilteredReports() {
+      const toDeleteIds = new Set(getFilteredReportRecords().map(r => r.id));
+      if (toDeleteIds.size === 0) {
+        showToast('Tidak Ada Data', 'Tidak ada data yang ditampilkan untuk dihapus.', 'info');
+        return;
+      }
+      appState.records = appState.records.filter(r => !toDeleteIds.has(r.id));
+      saveAppState();
+      renderLiveSessionFeed();
+      renderReportsTable();
+      showToast('Data Dibersihkan', `${toDeleteIds.size} catatan laporan berhasil dihapus.`, 'info');
+    }
+
+    function buildExcelSheetData(recordsList, categoryTitle) {
+      const headerRows = [
+        ['LAPORAN KEHADIRAN & SKOR KEGIATAN SISWA — SMA LABSCHOOL CIBUBUR'],
+        [`KELAS: 11 E | KATEGORI: ${categoryTitle.toUpperCase()}`],
+        [`Dicetak pada: ${getTodayDateString()} ${getCurrentTimeString()} WIB`],
+        [],
+        ['No', 'Tanggal', 'Waktu Scan (WIB)', 'NIS', 'Nama Siswa', 'Kelas', 'Kategori Kegiatan', 'Judul Kegiatan', 'Status Kehadiran', 'Skor', 'Metode Deteksi', 'Akurasi (%)', 'Catatan']
+      ];
+
+      const bodyRows = recordsList.map((r, idx) => {
+        const recScore = typeof r.score === 'number'
+          ? r.score
+          : evaluateAttendanceStatusAndScore(r.category, r.time, r.status).score;
+
+        return [
+          idx + 1,
+          r.date,
+          r.time,
+          r.nis,
+          r.studentName,
+          '11 E',
+          getCategoryShortLabel(r.category),
+          r.activityTitle,
+          r.status,
+          recScore,
+          r.method,
+          r.confidence ? `${r.confidence}%` : '-',
+          r.note || '-'
+        ];
+      });
+
+      return [...headerRows, ...bodyRows];
+    }
+
+    function exportCurrentCategoryExcel() {
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel Belum Siap', 'Pastikan koneksi internet aktif untuk memuat SheetJS.', 'error');
+        return;
+      }
+      const records = getFilteredReportRecords();
+      if (records.length === 0) {
+        showToast('Data Kosong', 'Belum ada catatan absensi pada kategori ini untuk diekspor.', 'warning');
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const catTitle = getCategoryLabel(currentReportCategory);
+      const wsData = buildExcelSheetData(records, catTitle);
+      const ws = XLSX.utils.aoa_to_sheet(wsData);
+      ws['!cols'] = [
+        { wch: 5 }, { wch: 12 }, { wch: 15 }, { wch: 13 }, { wch: 36 },
+        { wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 18 }, { wch: 8 }, { wch: 22 }, { wch: 12 }, { wch: 24 }
+      ];
+
+      const sheetName = getCategoryShortLabel(currentReportCategory).slice(0, 30);
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+      const safeSlug = currentReportCategory.toUpperCase();
+      XLSX.writeFile(wb, `Laporan_Absensi_11E_${safeSlug}_${getTodayDateString()}.xlsx`);
+      showToast('Excel Berhasil Diunduh', `File laporan ${getCategoryShortLabel(currentReportCategory)} Kelas 11 E telah diunduh.`, 'success');
+    }
+
+    function exportAllCategoriesMultiSheetExcel() {
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel Belum Siap', 'Pastikan koneksi internet aktif untuk memuat SheetJS.', 'error');
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const categories = [
+        { key: 'olahraga', sheet: '1. Olahraga Pagi', title: '1. Kegiatan Olahraga Pagi' },
+        { key: 'ibadah', sheet: '2. Ibadah Pagi', title: '2. Kegiatan Ibadah Pagi' },
+        { key: 'lainnya', sheet: '3. Kegiatan Lainnya', title: '3. Kegiatan Lainnya' }
+      ];
+
+      categories.forEach(cat => {
+        const list = appState.records.filter(r => r.category === cat.key);
+        const wsData = buildExcelSheetData(list, cat.title);
+        const ws = XLSX.utils.aoa_to_sheet(wsData);
+        ws['!cols'] = [
+          { wch: 5 }, { wch: 12 }, { wch: 15 }, { wch: 13 }, { wch: 36 },
+          { wch: 8 }, { wch: 18 }, { wch: 28 }, { wch: 18 }, { wch: 8 }, { wch: 22 }, { wch: 12 }, { wch: 24 }
+        ];
+        XLSX.utils.book_append_sheet(wb, ws, cat.sheet);
+      });
+
+      XLSX.writeFile(wb, `Laporan_Terpisah_3_Kegiatan_Kelas_11E_${getTodayDateString()}.xlsx`);
+      showToast('Excel 3 Sheet Diunduh', 'Laporan terpisah (Olahraga, Ibadah, Lainnya) Kelas 11 E berhasil diunduh.', 'success');
+    }
+
+    function updateAllBadgesAndCounts() {
+      const cOlahraga = appState.records.filter(r => r.category === 'olahraga').length;
+      const cIbadah = appState.records.filter(r => r.category === 'ibadah').length;
+      const cLainnya = appState.records.filter(r => r.category === 'lainnya').length;
+      const cAll = appState.records.length;
+
+      const setTxt = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+      };
+
+      setTxt('sideBadgeOlahraga', cOlahraga);
+      setTxt('sideBadgeIbadah', cIbadah);
+      setTxt('sideBadgeLainnya', cLainnya);
+
+      setTxt('repCountOlahraga', cOlahraga);
+      setTxt('repCountIbadah', cIbadah);
+      setTxt('repCountLainnya', cLainnya);
+      setTxt('repCountAll', cAll);
+    }
+
+    // =========================================================
+    // SOUND BEEP & TOAST NOTIFICATION HELPERS
+    // =========================================================
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('soundIcon').className = soundEnabled
+        ? 'fa-solid fa-volume-high text-blue-600'
+        : 'fa-solid fa-volume-xmark text-slate-400';
+      document.getElementById('soundText').textContent = soundEnabled ? 'Suara Bip: Aktif' : 'Suara Bip: Nonaktif';
+    }
+
+    function playSuccessBeep() {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.23);
+      } catch (e) {
+        // Abaikan jika audio context diblokir browser
+      }
+    }
+
+    function showToast(title, message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-900/95 border-emerald-500 text-white',
+        warning: 'bg-amber-900/95 border-amber-500 text-white',
+        error: 'bg-rose-900/95 border-rose-500 text-white',
+        info: 'bg-slate-900/95 border-blue-500 text-white'
+      };
+      const icons = {
+        success: 'fa-circle-check text-emerald-400',
+        warning: 'fa-triangle-exclamation text-amber-400',
+        error: 'fa-circle-xmark text-rose-400',
+        info: 'fa-circle-info text-blue-400'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto p-3.5 rounded-2xl border-l-4 shadow-xl backdrop-blur-md flex items-start gap-2.5 transition-all ${styles[type] || styles.info}`;
+      toast.innerHTML = `
+        <i class="fa-solid ${icons[type] || icons.info} mt-0.5 text-sm shrink-0"></i>
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-extrabold leading-tight">${title}</p>
+          <p class="text-[11px] text-slate-200 mt-0.5 leading-snug">${message}</p>
+        </div>
+      `;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-6px)';
+        setTimeout(() => toast.remove(), 250);
+      }, 3600);
+    }
+
+    // =========================================================
+    // BOOTSTRAP ON DOM READY
+    // =========================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAppState();
+
+      const dateInput = document.getElementById('scanDate');
+      if (dateInput) dateInput.value = getTodayDateString();
+
+      onScanCategoryChange();
+      updateAllBadgesAndCounts();
+      renderStudentsList();
+      renderReportsTable();
+      initFaceApiModels();
+    });
+  </script>
+</body>
+</html>
